@@ -25,7 +25,7 @@ fit), Q&A, variants, similar products, store header / followers / facets
 / products / reviews, best-seller rankings and the ranking category tree
 — each with its unknown-id counterpart where the gateway has one.
 """
-import json
+import fastjson
 import re
 from datetime import datetime, timezone
 
@@ -193,7 +193,7 @@ def extract_props(html, name):
             depth -= 1
             if depth == 0:
                 try:
-                    return json.loads(html[i:k + 1])
+                    return fastjson.loads(html[i:k + 1])
                 except ValueError:
                     return None
         k += 1
@@ -889,7 +889,7 @@ def parse_rankings_tree(text, country=None):
     """The best-sellers fragment ({"main": "<html>"}) -> ranking types + the category tree."""
     html = text or ""
     try:
-        stream = json.loads(html)
+        stream = fastjson.loads(html)
         if isinstance(stream, dict) and isinstance(stream.get("main"), str):
             html = stream["main"]
     except ValueError:

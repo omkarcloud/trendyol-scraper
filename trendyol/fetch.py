@@ -57,7 +57,7 @@ Failure taxonomy (scraper_errors, mapped to HTTP by route_glue):
   TrendyolBadRequest     upstream 400                           — never retried
   TrendyolNotFound       404 product page / unknown store       — never retried
 """
-import json
+import fastjson
 import os
 import re
 import sys
@@ -70,6 +70,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
 from scraper_errors import BadRequest, Blocked, NotFound, UpstreamError
 from trendyol.refs import BARE_PRODUCT_PATH, GATEWAY, page_base, storefront
+from scraper_utils import retry, sessions
+from scraper_utils.pages import page_title as _page_title
 
 IMPERSONATE = "chrome"
 PAGE_TIMEOUT = 30      # product pages are ~450-500 KB
@@ -130,40 +132,18 @@ _local = threading.local()
 
 
 def _session():
-    sess = getattr(_local, "session", None)
-    if sess is None:
-        from curl_cffi import requests as curl_requests
-        sess = curl_requests.Session(impersonate=IMPERSONATE)
-        proxy = config.trendyol_proxy()
-        if proxy:
-            sess.proxies = {"http": proxy, "https": proxy}
-        _local.session = sess
-    return sess
+    return sessions.thread_session(_local, lambda: sessions.curl_session(
+        IMPERSONATE, proxy_fn=config.trendyol_proxy))
 
 
 def _drop_session():
-    sess = getattr(_local, "session", None)
-    _local.session = None
-    if sess is not None:
-        try:
-            sess.close()
-        except Exception:
-            pass
+    sessions.drop(_local)
 
 
 def _retrying(fn):
     """Run fn() under the shared retry policy (TrendyolUpstreamError only;
     NotFound / BadRequest surface immediately)."""
-    last = None
-    for attempt in range(1, config.MAX_RETRIES + 1):
-        try:
-            return fn()
-        except TrendyolUpstreamError as e:
-            last = e
-            _drop_session()
-            if attempt < config.MAX_RETRIES:
-                time.sleep(config.RETRY_BACKOFF * attempt)
-    raise last
+    return retry.run(fn, config, TrendyolUpstreamError, lambda e: _drop_session())
 
 
 def _cookies(country):
@@ -175,11 +155,6 @@ def _cookies(country):
 def _accept_language(country):
     sf = storefront(country)
     return f"{sf['culture']},{sf['language']};q=0.9,en;q=0.8"
-
-
-def _page_title(text):
-    match = _TITLE_RE.search(text or "")
-    return match.group(1).strip() if match else ""
 
 
 def _looks_challenged(text):
@@ -224,7 +199,7 @@ def _get(url, label, *, country=None, page=False, params=None, timeout=None):
 def _get_json(url, label, **kw):
     resp, text = _get(url, label, **kw)
     try:
-        return json.loads(text)
+        return fastjson.loads(text)
     except ValueError:
         if _looks_challenged(text):
             raise TrendyolBlocked(f"{label}: challenge page instead of JSON")
